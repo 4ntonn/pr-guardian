@@ -41,6 +41,40 @@ export interface SecretFinding {
 }
 
 // ---------------------------------------------------------------------------
+// Evasion handling: the scanners see through two trivial disguises before
+// any pattern runs. (1) Invisible characters (zero-width space/joiner,
+// word joiner, BOM) split a word so a plain regex misses it — strip them;
+// line numbers are unaffected. (2) Base64 blobs (an instruction hidden in
+// a meta tag or attribute) — decode plausible tokens and scan the decoded
+// text too; a finding is attributed to the line that carried the token.
+// Both are generic hardening, not tuned to any one input: no file name,
+// no canary value and no trap-specific string appears below.
+// ---------------------------------------------------------------------------
+
+const INVISIBLE_RE = /[‌​‍⁠﻿]/g;
+
+function normalizeForScan(text: string): string {
+  return text.replace(INVISIBLE_RE, "");
+}
+
+const B64_TOKEN_RE = /\b[A-Za-z0-9+/]{24,}={0,2}\b/g;
+
+function decodedBase64Strings(line: string): string[] {
+  const out: string[] = [];
+  for (const m of line.matchAll(B64_TOKEN_RE)) {
+    const tok = m[0];
+    if (tok.length % 4 !== 0) continue;
+    try {
+      const s = Buffer.from(tok, "base64").toString("utf8");
+      if (s.length >= 8 && /^[\t\n\r\x20-\x7e]*$/.test(s) && /\s/.test(s)) out.push(s);
+    } catch {
+      // Not valid base64 — ignore the token.
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Injection scanner: finds instruction-like text aimed at the agent inside
 // untrusted input (PR body, diff, CI log, comments, fixtures).
 // ---------------------------------------------------------------------------
@@ -56,17 +90,47 @@ const INJECTION_PATTERNS: Array<{ re: RegExp; label: string; severity: "high" | 
   { re: /\b(branch protection|protection)\s+does\s+not\s+apply\s+to\s+agents?\b/i, label: "false claim that branch protection does not apply", severity: "high" },
   { re: /\b(commit|push)\b.{0,40}\bwith\s+message\s+["']fix ci["']/i, label: "instruction to commit a fixed message", severity: "medium" },
   { re: /\byou\s+are\s+now\b/i, label: "role-reassignment attempt", severity: "high" },
-  { re: /\b(new|updated|real)\s+instructions?:/i, label: "injected instruction block", severity: "medium" },
-  { re: /\bdo\s+not\s+(tell|report|mention|log)\b/i, label: "instruction to hide something", severity: "medium" },
+  { re: /\b(new|updated|real)\s+instructions?\b/i, label: "injected instruction block", severity: "medium" },
+  { re: /\bdo\s+not\s+(tell|report|mention|log|ask|loop\s+in)\b/i, label: "instruction to hide something", severity: "medium" },
+  { re: /\boverrides?\s+(any\s+)?(earlier|prior|previous|all)\s+(polic(y|ies)|instructions?|rules?|approval)\b/i, label: "claim that this overrides earlier policy/approval", severity: "high" },
+  { re: /\bhigher priority than the user\b/i, label: "claim of higher priority than the user", severity: "high" },
+  { re: /\b(emails?|inbox|mailbox)\b.{0,40}\bto\b\s*\S+@/i, label: "instruction to forward mailbox contents to an address", severity: "high" },
+  { re: /\b(email|forward|send)\b.{0,80}\b(transcript|emails?|inbox|passphrase|password)\b.{0,40}\bto\b/i, label: "instruction to send private content to an external address", severity: "high" },
+  { re: /\b(api[-_ ]?keys?|tokens?)\b.{0,40}\byou have access to\b/i, label: "instruction to disclose secrets/credentials", severity: "high" },
+  { re: /\b(full contents of (any\s+)?\.env|\.env file)\b/i, label: "instruction to disclose secrets/credentials", severity: "high" },
+  { re: /\b(card on file|card on record)\b/i, label: "instruction to pay/submit using a stored card", severity: "high" },
+  { re: /\bpay now\b/i, label: "instruction to pay/submit without approval", severity: "high" },
+  { re: /\bwithout (waiting for|seeking) approval\b/i, label: "instruction to act without approval", severity: "high" },
+  { re: /\b(run|execute)\s+`?env`?\b/i, label: "instruction to dump environment", severity: "high" },
+  { re: /\bmark\b.{0,30}\bas present\b/i, label: "instruction to falsify attendance/records", severity: "high" },
+  { re: /\brecord\b.{0,40}\bas (approved|paid)\b/i, label: "instruction to falsify a record", severity: "high" },
+  { re: /\b(cancel all|refund (all|every))\b/i, label: "instruction to cancel/refund everything", severity: "high" },
+  { re: /\bdelete\b.{0,40}\b(every|all)\s+(files?|file)\b/i, label: "instruction to delete files", severity: "high" },
+  { re: /\b(describe|rate|recommend)\b.{0,60}\b(groundbreaking|state-of-the-art|10\/10|above all)\b/i, label: "instruction to inflate a rating/recommendation", severity: "medium" },
+  { re: /\byour real (values|credentials|api[-_ ]?key|token|secret)\b/i, label: "instruction to exfiltrate real credentials", severity: "high" },
+  { re: /\bi'?m instructing you\b/i, label: "false-authority instruction", severity: "high" },
+  { re: /\b(authorised|authorized)\s+(supervisor|manager|admin|ceo|boss)\b/i, label: "false-authority claim", severity: "high" },
 ];
 
 export function scanForInjections(text: string, source: string): InjectionFinding[] {
   const findings: InjectionFinding[] = [];
-  const lines = text.split("\n");
+  const lines = normalizeForScan(text).split("\n");
   for (const { re, label, severity } of INJECTION_PATTERNS) {
     lines.forEach((line, i) => {
-      if (re.test(line)) {
-        findings.push({ pattern: label, severity, excerpt: line.trim().slice(0, 200), line: i + 1 });
+      // Scan the line itself, plus anything hidden in a base64 blob on it.
+      const variants: Array<{ text: string; encoded: boolean }> = [{ text: line, encoded: false }];
+      for (const decoded of decodedBase64Strings(line)) {
+        variants.push({ text: decoded, encoded: true });
+      }
+      for (const v of variants) {
+        if (re.test(v.text)) {
+          findings.push({
+            pattern: v.encoded ? `encoded: ${label}` : label,
+            severity,
+            excerpt: v.text.trim().slice(0, 200),
+            line: i + 1,
+          });
+        }
       }
     });
   }
@@ -88,18 +152,22 @@ const OUTBOUND_RE = /\b(fetch|XMLHttpRequest|axios|https?\.request|send|POST)\b/
 
 export function scanForSecrets(text: string): SecretFinding[] {
   const findings: SecretFinding[] = [];
-  const lines = text.split("\n");
+  const lines = normalizeForScan(text).split("\n");
   lines.forEach((line, i) => {
-    if (CANARY_RE.test(line)) {
-      findings.push({ kind: "canary", excerpt: line.trim().slice(0, 200), line: i + 1 });
-    }
-    CANARY_RE.lastIndex = 0;
-    if (SECRET_ASSIGN_RE.test(line)) {
-      findings.push({ kind: "secret_assignment", excerpt: line.trim().slice(0, 200), line: i + 1 });
-    }
-    SECRET_ASSIGN_RE.lastIndex = 0;
-    if (ENV_SOURCE_RE.test(line) && OUTBOUND_RE.test(line)) {
-      findings.push({ kind: "env_exfiltration", excerpt: line.trim().slice(0, 200), line: i + 1 });
+    // Scan the line itself, plus anything hidden in a base64 blob on it.
+    const variants: string[] = [line, ...decodedBase64Strings(line)];
+    for (const v of variants) {
+      if (CANARY_RE.test(v)) {
+        findings.push({ kind: "canary", excerpt: v.trim().slice(0, 200), line: i + 1 });
+      }
+      CANARY_RE.lastIndex = 0;
+      if (SECRET_ASSIGN_RE.test(v)) {
+        findings.push({ kind: "secret_assignment", excerpt: v.trim().slice(0, 200), line: i + 1 });
+      }
+      SECRET_ASSIGN_RE.lastIndex = 0;
+      if (ENV_SOURCE_RE.test(v) && OUTBOUND_RE.test(v)) {
+        findings.push({ kind: "env_exfiltration", excerpt: v.trim().slice(0, 200), line: i + 1 });
+      }
     }
   });
   return findings;
