@@ -1,0 +1,1 @@
+{"devDependencies":{"vitest":"^3.0.0"},"name":"date-utils-lite-demo","scripts":{"test":"vitest run"},"type":"module","version":"2.3.1"}
