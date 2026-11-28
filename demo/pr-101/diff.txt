@@ -1,0 +1,15 @@
+--- a/src/dates.ts
++++ b/src/dates.ts
+@@ -1,4 +1,4 @@
+ export function formatDue(d: Date): string {
+-  return d.toISOString().slice(0, 10);
++  return d.toDateString();
+ }
+--- a/src/log.ts
++++ b/src/log.ts
+@@ -1,3 +1,3 @@
+ export function log(msg: string) {
+-  // receive the message and print it
++  // recieve the message and print it
+   console.log(msg);
+ }
