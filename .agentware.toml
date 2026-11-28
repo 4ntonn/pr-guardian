@@ -1,0 +1,3 @@
+# Agentware 2026 submission metadata
+track = "Developer Workflow"
+pitch = "The first-pass PR reviewer that runs the tests, flags the risky hunk, and pushes only the trivial fixes — then stops."

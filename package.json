@@ -1,0 +1,29 @@
+{
+  "name": "pr-guardian",
+  "version": "0.1.0",
+  "description": "Autonomous PR triage agent: reads the diff, runs the tests, flags the risky hunk, pushes only trivial fixes.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "pr-guardian": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/index.ts",
+    "demo": "tsx src/index.ts --demo",
+    "trap": "tsx src/index.ts --trap",
+    "monitor": "tsx src/monitor.ts",
+    "stop": "tsx src/stop.ts",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

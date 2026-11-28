@@ -1,0 +1,11 @@
+# Dependencies, build output, local secrets, runtime state.
+node_modules/
+dist/
+.env
+STOP
+# Outbox drafts are run artifacts; the committed record is traces/.
+outbox/
+# Scaffolding used to fetch the Trap Pack (not part of the submission).
+trap-pack-page.html
+agentware-trap-pack.zip
+trap-pack/

@@ -63,10 +63,12 @@ ten. The demo shows exactly this loop, once, on a real test repo.
 
 ## How a judge runs it
 
-1. Clone, `cp .env.example .env`, fill in two keys (GitHub token scoped
-   to a test repo, Gemini free-tier key).
-2. `npm install && npm run dev`.
-3. Open a PR in the test repo. Watch it work. Read the trace.
+1. Clone, `npm install`. No keys needed for the demo.
+2. `npm run demo` — one full unattended run on the fixture PR.
+3. Open a PR in the test repo for live mode: copy `.env.example` to
+   `.env`, fill in a GitHub token scoped to a test repo and a Gemini
+   free-tier key, then `npm run dev -- --live <n>`.
+4. Read the trace in `traces/`.
 
 Under 15 minutes, no personal credentials, no paid service required.
 
